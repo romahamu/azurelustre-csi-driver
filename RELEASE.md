@@ -307,14 +307,20 @@ confirm the production artifacts match what was validated from staging.
 Freeze `release/vX.Y.Z`; its tip must remain the commit referenced by
 `vX.Y.Z`.
 
-## Step 5 - Publish and validate the hidden extension version
+## Step 5 - Publish and qualify hidden preview and stable versions
 
 The extension chart may be published only after every required driver flavor is
-available in MCR. In `Avere-laaso-clients`, open a reviewed PR that updates
+available in MCR. For Geneva-enabled charts, preview and stable are **different
+immutable artifacts**. The package embeds `files/geneva-profile`: a prerelease
+uses `test`, while a plain stable version uses `production` even when hidden.
+Changing the train or visibility of a registered version cannot change its
+profile.
+
+In `Avere-laaso-clients`, prepare the reviewed inputs for
 `pipelines/extension/ev2_extension_version_rollout.yml`:
 
-- Select a new, unused chart version `A.B.C`. This is also the AKS extension
-  version; it is not derived from driver version `vX.Y.Z`.
+- Select two unused chart/extension versions, for example `A.B.C-preview.1`
+  and `A.B.C`. Neither is derived from driver version `vX.Y.Z`.
 - Set `chartGitRef` to the full commit SHA referenced by the stable `vX.Y.Z`
   tag. Do not use a branch or moving tag.
 - Set the `driverImageVersion` default to `vX.Y.Z`.
@@ -326,36 +332,41 @@ Resolve the tag's commit SHA with:
 git rev-parse 'vX.Y.Z^{}'
 ```
 
-After that PR merges, run the extension pipeline with:
+After review and merge, run the pipeline **first for hidden preview**. Only
+after preview qualification passes, run it **again for hidden stable** with
+the same source commit, driver and flavor set.
 
-| Parameter | Value |
-| --- | --- |
-| `extensionVersion` | `A.B.C` |
-| `driverImageVersion` | `vX.Y.Z` |
-| `includeAzureLinux3` | `true` |
-| `publishOnly` | `false` |
-| `releaseTrain` | `preview` |
-| `isCustomerHidden` | `true` |
-| `rolloutType` | `normal` |
+| Parameter | Hidden preview | Hidden stable |
+| --- | --- | --- |
+| `extensionVersion` | `A.B.C-preview.1` | `A.B.C` |
+| `driverImageVersion` | `vX.Y.Z` | `vX.Y.Z` |
+| `includeAzureLinux3` | `true` | `true` |
+| `publishOnly` | `false` | `false` |
+| `releaseTrain` | `preview` | `stable` |
+| `isCustomerHidden` | `true` | `true` |
+| `rolloutType` | `normal` | `normal` |
 
-The pipeline must complete these gates in order:
+For **each** run, require these gates in order:
 
 1. Clone the chart from the reviewed CSI commit.
-2. Set chart `version` to `A.B.C`; independently set `appVersion` and
-  `image.tag` to driver image family `vX.Y.Z`.
-3. Render the chart and verify every workload image resolves from MCR.
+2. Set chart `version` to `extensionVersion`, embed the corresponding profile,
+   and set `appVersion` and `image.tag` to driver image family `vX.Y.Z`.
+3. Check the packaged profile and its approved Geneva destination and
+   configuration revision. Render the chart and verify every workload image
+   resolves from MCR.
 4. Publish the immutable OCI chart to the team ACR; the MCROnboard webhook then
-  syndicates it to
-  `mcr.microsoft.com/microsoft.azuremanagedlustre/azurelustre-csi-driver:A.B.C`.
+   syndicates it to
+   `mcr.microsoft.com/microsoft.azuremanagedlustre/azurelustre-csi-driver:<extensionVersion>`.
 5. Wait until the public MCR digest exactly matches the ACR digest.
-6. Register extension version `A.B.C` on the preview train with
-  `isCustomerHidden=true`.
+6. Register that version on its selected train with `isCustomerHidden=true`.
 
-Record the pipeline run and published chart digest. Validate the hidden
-extension version on supported AKS versions and node OS SKUs. Cover
-installation, static mounts, dynamic provisioning, extension reconciliation,
-uninstall, and clean reinstall. Include upgrade validation when a healthy prior
-extension version exists.
+Record the run, source SHA, profile, version and chart digest separately for
+each artifact. Qualify **each exact hidden version** on supported AKS versions
+and node OS SKUs. Cover installation, static mounts, dynamic provisioning,
+extension reconciliation, uninstall and clean reinstall. Include upgrade
+validation when a healthy prior extension version exists. Confirm that logs
+from an eligible installation reach the expected destination. Preview results
+do not qualify the production-profile chart for public release.
 
 Published chart tags are immutable. If hidden validation finds that chart
 content must change, land the chart fix through normal CSI review, update
@@ -363,21 +374,18 @@ content must change, land the chart fix through normal CSI review, update
 version. Record the focused chart-fix commit because Step 7 must include it in
 `main`. Retain `driverImageVersion=vX.Y.Z` when the driver images are unchanged.
 
-## Step 6 - Promote the extension version to stable
+## Step 6 - Make the qualified stable version public
 
-After hidden validation passes, rerun the same clients pipeline with the same
-`chartGitRef`, chart/extension version `A.B.C`, driver image version `vX.Y.Z`,
-and flavor set. Change only:
+After **hidden stable** qualification passes, rerun the same clients pipeline
+with `releaseTrain=stable`, `extensionVersion=A.B.C`, the production profile
+and the same `chartGitRef`, `driverImageVersion=vX.Y.Z` and flavor set.
+Change only `isCustomerHidden` to `false`. Do not promote or retag the preview.
 
-| Parameter | Value |
-| --- | --- |
-| `releaseTrain` | `stable` |
-| `isCustomerHidden` | `false` |
-
-The pipeline verifies that the existing OCI chart has identical extracted
-content and reuses its digest. It must not publish different content under the
-same version. Confirm the extension version is available on the stable train
-before updating the public CSI branch.
+Require the pipeline to verify identical extracted content and reuse the
+existing chart. Compare its MCR digest with the **hidden stable** digest
+recorded in Step 5. Stop on any mismatch; never overwrite an immutable tag.
+Confirm `A.B.C` is visible to customers on the stable train before updating
+the public CSI branch.
 
 ## Step 7 - Update main and publish the release
 
@@ -519,11 +527,12 @@ A chart release does not require a new driver release. When reviewed chart
 source changes while driver image family `vX.Y.Z` remains valid:
 
 1. Merge the chart fix to `development` and select its exact commit SHA.
-2. Choose a new chart/extension version `A.B.C`; do not create a CSI `vX.Y.Z`
-  tag, DALEC spec, or driver image.
+2. Choose new preview and stable chart/extension versions; do not create a CSI
+   `vX.Y.Z` tag, DALEC spec, or driver image.
 3. Pin clients `chartGitRef` to the selected chart-source commit and retain
   `driverImageVersion=vX.Y.Z`.
-4. Run the hidden validation and stable promotion in Steps 5 and 6.
+4. Qualify both hidden versions and make the qualified stable chart public as
+   described in Steps 5 and 6.
 5. From a branch based on `main`, include the exact reviewed chart-fix commits
    used by `chartGitRef`. Do not merge unrelated newer development work.
 6. In that same reviewed `main` PR, add the actual `A.B.C` to `vX.Y.Z` mapping

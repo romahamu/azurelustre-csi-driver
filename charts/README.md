@@ -314,7 +314,7 @@ driver image family when it packages a chart:
 | `imagePullSecrets` | Image pull secrets for the CSI workloads and pre-delete guard, not Geneva workloads | `[]` |
 | `logging.enabled` | Request [Geneva logging](#logs-only-geneva-extension-integration) (`true`), opt out (`false`), or use the package default (`null`) | `null` |
 | `logging.geneva.replicas` | Number of MDSD exporter pods, independent of node count (minimum `1` when enabled) | `2` |
-| `logging.geneva.fluentForwardPort` | Internal Fluent Forward TCP port (`1`–`65535`), excluding `8888`, `8889`, `9999` and any alternate token adapter listener, forwarding or health ports | `8130` |
+| `logging.geneva.fluentForwardPort` | Internal Fluent Forward TCP port (`1`–`65535`), excluding `8888`, `8889`, `9999` and any alternate token adapter listener, forwarding or health ports. If the adapter uses the default port, telemetry stays off until another port is set | `8130` |
 | `logging.geneva.source` | Forward tag matching the Geneva dynamic source; fixed in managed packages | `k8scontainers` |
 | `logging.geneva.tolerations` | Exporter tolerations | control-plane `master`/`controlplane`/`control-plane` |
 | `logging.collector.tolerations` | Additional collector tolerations, combined with the controller and node tolerations | `[]` |
@@ -350,7 +350,8 @@ The managed package selects a route through `files/geneva-profile`: `test`
 for dev and preview prereleases, `production` for stable releases (including
 hidden versions). The chart does not infer the route from its version. A
 profile fixes the destination, Geneva Configuration Service (GCS) revision,
-source and digest-pinned Fluent Bit and MDSD images.
+source and digest-pinned Fluent Bit and MDSD images. Preview and stable
+therefore require [separate chart versions and qualification](../RELEASE.md#step-5---publish-and-qualify-hidden-preview-and-stable-versions).
 
 Without a profile, opt in with `logging.enabled=true` and set `environment`,
 `account`, `namespace` and `configVersion` under `logging.geneva`. Standalone
@@ -380,7 +381,8 @@ with an image. If present, `command` and `args` must be lists of strings,
 `imagePullPolicy` a string, and `livenessProbe`, `resources` and
 `securityContext` mappings. AKS owns the contents. The chart supplies the
 container name and `restartPolicy: Always`; the injected YAML must omit
-`restartPolicy`. The chart does not validate the full Kubernetes schema.
+`restartPolicy` and document markers such as `---`. The chart does not validate
+the full Kubernetes schema.
 
 With `rbac.create=false` (YAML boolean), the chart still creates both telemetry
 ServiceAccounts. Preprovision these grants:
@@ -399,22 +401,67 @@ not a filename-only fallback. Approved containers are `azurelustre` and
 `liveness-probe` on both workloads, `csi-provisioner` on the controller, and
 `lustre-loader` and `node-driver-registrar` on the supported node flavors.
 
-Fluent Bit joins CRI fragments before redaction. For joins and gaps in tail offsets
-(including after a restart), the collector checks the selected log file for
-a complete message on the same stream. It looks back at most 64 KiB and reads
-up to 32 KiB for the final frame. It drops unverifiable or parser-truncated
-messages rather than exporting individual fragments. Complete messages carry
-numeric severity, source metadata and whole-second CRI event time. The
-`geneva_source_rejections` and `geneva_message_rejections` filter counters
-distinguish rejected sources from rejected messages.
+Fluent Bit joins CRI fragments before redaction. The collector compares every
+message with the container's log file and forwards only complete messages. It
+drops fragments, parser-truncated messages and messages it cannot find in the
+file. Complete messages carry numeric severity, source metadata and
+whole-second CRI event time. The `geneva_source_rejections` and
+`geneva_message_rejections` filter counters distinguish rejected sources from
+rejected messages.
+
+After a log rotation, the collector keeps reading the renamed file until Fluent
+Bit has delivered its queued messages. After a collector restart, it restores
+its position and any open private key from the log file. Limits:
+
+- If the filter first sees a file after its rename, messages still queued from
+  that file are dropped. This can happen when a log rotates twice in quick
+  succession, or while the collector is stopped.
+- If a message starts in a file that the collector never read, its end in the
+  next file can be forwarded as a complete message. So can the short last line
+  of a private key, if an ordinary message comes before it in the next file.
+- After a gap of more than 1 MiB in a file, such as a long run of rejected
+  messages, only the last 1 MiB is checked for an open key.
+- Joined messages of more than 96 KiB are dropped.
+
+Klog fatal, error, warning and informational messages map to levels 1, 2, 3
+and 4. The `azurelustre` and `lustre-loader` entrypoint's `Error` and
+`WARNING:` diagnostics map to 2 and 3, respectively. The fallback is 4.
 
 [geneva-redaction.lua](latest/azurelustre-csi-driver/files/geneva-redaction.lua)
 replaces recognized credential values: SAS signatures, account, access and API keys,
 password, secret, token and credential fields, authorization headers, cookies,
-bearer tokens, JWTs, URL passwords and private keys. Names, paths, IP addresses
-and Azure resource IDs are kept for troubleshooting. ASCII control characters other
-than tab appear as `\xNN`. After redaction, oversized messages are cut at a
-UTF-8 boundary within 16,384 bytes, then a space and `[truncated]` are appended.
+bearer tokens, JWTs, URL passwords and private keys. If the end of a value is
+ambiguous, for example in a list of mount options, the rest of the message is
+redacted. Text after a file path that ends in a credential name, such as
+`/run/secrets/token: ...`, is also redacted unless it is a common file error,
+such as `permission denied`.
+
+After a private key's `BEGIN` line, messages on that container's stdout or
+stderr that look like key text are redacted until its `END` line. Other messages
+stay visible, so an unfinished key does not hide later diagnostics. Text that
+looks like key text is a message without spaces, or one with a long Base64 run,
+which can include a long resource ID. The same rule applies to the first
+messages of a log until one looks like ordinary text.
+
+Names, paths, IP addresses and Azure resource IDs are kept for troubleshooting.
+ASCII control characters other than tab appear as `\xNN`. After redaction,
+oversized messages are cut at a UTF-8 boundary within 16,384 bytes, then a space
+and `[truncated]` are appended.
+
+#### Fluent Forward ingress
+
+Collectors send Fluent Forward traffic to the MDSD pods through a
+ClusterIP Service. The chart's ingress NetworkPolicy selects those exporter
+pods and allows TCP on `logging.geneva.fluentForwardPort` (default `8130`)
+from pods in the **same namespace** with this release's collector labels.
+
+The cluster's network policy engine enforces the rule, not Helm. For example,
+an existing AKS Standard cluster can
+[accept the policy without enforcing it](https://learn.microsoft.com/azure/aks/use-network-policies-in-the-azure-portal#what-happens-if-i-create-a-network-policy-without-a-network-policy-engine-installed).
+Neither the presence of the object nor a successful extension installation
+proves isolation. The chart does not detect enforcement or gate CSI or logging
+on it. If collector-only access is required, verify isolation on the target
+cluster or set `logging.enabled=false` to run CSI without the telemetry endpoint.
 
 #### Workloads and rollout
 
@@ -423,10 +470,6 @@ the read-only `/var/log` mount. A separate Deployment runs MDSD as UID/GID
 65532. Both containers have read-only root filesystems and drop all Linux
 capabilities. These restrictions do **not** apply to the AKS-injected
 `addon-token-adapter` in the exporter pod, which has its own security context.
-
-The collector sends plaintext Fluent Forward traffic to an internal ClusterIP
-Service. The ingress NetworkPolicy allows the release's collectors on the
-configured TCP port. It requires an enforcing CNI and does not encrypt traffic.
 
 The chart creates a cluster-scoped PriorityClass `<namespace>.<fullname>-geneva`
 (prefixed with `amlfs-` for names starting with `system-`). Its value, 10,
@@ -451,9 +494,15 @@ and counts dropped records in `fluentbit_output_dropped_records_total`.
 Changing only the exporter destination does not clear a surviving collector's
 queue.
 
-Fluent Bit disables connection reuse (`net.keepalive Off`) so each batch can
-reach a ready exporter as Service endpoints change. Removing an endpoint
-alone does not redirect an established TCP connection.
+During an exporter Deployment rollout, `maxUnavailable: 100%` permits both
+old replicas to start terminating before either replacement is ready.
+Fluent Bit opens a new connection for each batch (`net.keepalive Off`), but
+when there are no ready endpoints, kube-proxy can still route new connections
+to serving, terminating endpoints. A draining exporter can therefore receive
+late records. If no endpoint accepts a connection, collectors retry from their
+bounded queues. Loss and duplication are both possible. Replacing one exporter
+while another stays ready does not exercise this
+[rollout scenario](../docs/csi-dev.md#qualify-geneva-exporter-rollouts).
 
 On graceful pod deletion, the MDSD `preStop` hook waits 180 seconds within
 the pod's 210-second grace period. The AKS token adapter runs as a native

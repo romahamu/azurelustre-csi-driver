@@ -187,6 +187,15 @@ The repository stores one unpackaged chart source at
 `0.0.0`, its `appVersion` at `latest`, and `values.yaml` `image.tag` at
 `latest`. Run `make verify` after changing templates or values.
 
+`make verify` compares the static manifests with the chart, then runs the
+[Helm behavior tests](../test/helm) against the pinned Helm executable.
+These checks need neither Docker nor a cluster. To run a single test, disable
+Go's test cache because template changes are outside the Go package:
+
+```sh
+go test -count=1 ./test/helm -run '^TestGenevaReleaseProfiles$'
+```
+
 Do not commit chart archives, an index, or versioned chart directories. The
 clients Ev2 release pipeline clones a reviewed commit, applies release metadata
 to a temporary copy, and publishes the released chart to MCR as an OCI
@@ -197,6 +206,54 @@ bare chart/extension version such as `A.B.C` and a separate driver image family
 such as `vX.Y.Z`. It writes `A.B.C` to the chart `version`, and writes `vX.Y.Z`
 to `appVersion` and `image.tag`. `appVersion` is informational; `image.tag`
 selects the actual flavored images. Never derive either input from the other.
+
+#### Verify the Geneva collector runtime
+
+Linux CI separately requires the [Fluent Bit integration test](../hack/verify-geneva-sources.py).
+Run it locally from the repository root with either command:
+
+```sh
+make test-geneva-runtime
+VERIFY_GENEVA_RUNTIME=1 make verify
+```
+
+The first runs only the runtime test. The second adds it to normal verification;
+leaving the variable unset or setting it to `0` keeps `make verify` Docker-free.
+In addition to the verification tools above, use the Docker CLI with access to
+a running Linux daemon that can bind-mount local temporary directories. Allow
+access to MCR unless the chart's digest-pinned Fluent Bit image is cached.
+Missing prerequisites and failed checks fail the requested run.
+
+The containers use synthetic CRI logs, a loopback Forward receiver and no
+external network. They exercise source filtering, fragment handling, redaction,
+severity, timestamps, restarts and log rotation without sending logs to Geneva.
+
+#### Qualify Geneva exporter rollouts
+
+Use a disposable AKS installation with the **test** profile and two healthy
+exporters. Run the following twice, using a different run ID each time. A
+single pod deletion is not a Deployment rollout.
+
+1. Emit one harmless, numbered log message per second from an approved CSI
+   container. Record the run ID, sequence numbers and UTC times from the source
+   log. Keep the source and collector pods running throughout.
+2. Watch the exporter Deployment, old and new pod names, deletion timestamps
+   and the Service's EndpointSlices. Record when each endpoint is `ready`,
+   `serving` and `terminating`, especially intervals with no ready endpoint.
+3. Change a pod-template annotation to trigger a new ReplicaSet. Keep the
+   chart's rollout strategy. For the second run, also delay readiness of the
+   **new** MDSD containers in that same template change, for example with a
+   test-only readiness probe `initialDelaySeconds: 240`. This exceeds the old
+   pods' 210-second termination grace period. Do not ship this override.
+4. Continue until old pods have exited and replacements are ready. Allow
+   collector retries and Geneva uploads to settle. Query the test destination
+   by run ID and group records by sequence number and exporter `RoleInstance`.
+   Compare source event times with the endpoint timeline; late ingestion alone
+   does not show that a terminating exporter accepted a new batch.
+5. Report source count, missing sequence numbers, extra copies beyond the
+   first per number, and records emitted during termination that reached each
+   old exporter. Record the observation window, queue drops and any restarts.
+   Restore the original template and confirm normal delivery.
 
 ### Build container image locally for testing
 
