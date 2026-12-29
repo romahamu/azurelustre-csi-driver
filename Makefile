@@ -114,7 +114,7 @@ test-ubuntu-mirror-images:
 
 .PHONY: test-geneva-runtime
 test-geneva-runtime:
-	"$$(hack/ensure-python.sh)" -I hack/verify-geneva-sources.py
+	go test -count=1 -v -timeout=30m ./test/geneva_runtime
 
 .PHONY: e2e-test
 e2e-test:

@@ -17,19 +17,11 @@ limitations under the License.
 package helm
 
 import (
-	"bytes"
-	"errors"
-	"io"
-	"os"
 	"os/exec"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/yaml"
-	"k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/azurelustre-csi-driver/test/utils/helmutil"
 )
 
 const (
@@ -47,12 +39,8 @@ type chart struct {
 
 func newChart(t *testing.T) chart {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "../../hack/ensure-helm.sh")
-	cmd.Stderr = os.Stderr
-	binary, err := cmd.Output()
-	require.NoError(t, err)
 	return chart{
-		binary:    strings.TrimSpace(string(binary)),
+		binary:    helmutil.Binary(t),
 		path:      chartPath,
 		release:   "chart-test",
 		namespace: "azurelustre-system",
@@ -78,42 +66,14 @@ func (c chart) requireError(t *testing.T, want string, flags ...string) {
 	require.Contains(t, string(out), want)
 }
 
-type manifest interface {
-	metav1.Object
-	runtime.Object
-}
-
-type manifests []manifest
+type (
+	manifest  = helmutil.Object
+	manifests = []manifest
+)
 
 func (c chart) render(t *testing.T, flags ...string) manifests {
 	t.Helper()
-	cmd := c.template(t, flags...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	require.NoError(t, err, "%s", stderr.String())
-
-	var result manifests
-	docs := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(out), 4096)
-	decoder := scheme.Codecs.UniversalDeserializer()
-	for {
-		var raw runtime.RawExtension
-		err := docs.Decode(&raw)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		require.NoError(t, err)
-		if len(raw.Raw) == 0 {
-			continue
-		}
-		obj, _, err := decoder.Decode(raw.Raw, nil, nil)
-		require.NoError(t, err)
-		resource, ok := obj.(manifest)
-		require.Truef(t, ok, "missing Kubernetes metadata on %T", obj)
-		result = append(result, resource)
-	}
-	require.NotEmpty(t, result)
-	return result
+	return helmutil.Render(t, c.template(t, flags...))
 }
 
 func all[T manifest](docs manifests, component string) []T {

@@ -29,10 +29,7 @@ cd "${PKG_ROOT}"
 "${PKG_ROOT}"/hack/verify-ubuntu-mirror-budget.sh
 "${PKG_ROOT}"/hack/verify-markdownlint.sh
 "${PKG_ROOT}"/hack/verify-helm-chart-files.sh
-go test -count=1 ./test/helm
-if [[ "${VERIFY_GENEVA_RUNTIME:-0}" == "1" ]]; then
-  make test-geneva-runtime
-fi
+"${PKG_ROOT}"/hack/verify-helm-behavior.sh
 "${PKG_ROOT}"/hack/verify-predelete-guard.sh
 "${PKG_ROOT}"/hack/verify-codespell.sh
 "${PKG_ROOT}"/hack/verify-spelling.sh

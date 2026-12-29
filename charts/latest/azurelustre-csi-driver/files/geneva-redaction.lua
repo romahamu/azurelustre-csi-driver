@@ -2,8 +2,8 @@
 -- a credential is ambiguous, the rest of the message is redacted. Names, paths,
 -- IP addresses and resource IDs are operational context that Microsoft data
 -- classification permits in service logs, while Geneva does not scrub what
--- DGrep returns. Add a fixture to hack/verify-geneva-sources.py with any new
--- credential format.
+-- DGrep returns. Add a message to test/geneva_runtime/cases_test.go with any
+-- new credential format.
 local REDACTED = "[REDACTED]"
 local MAX_MESSAGE = 16384
 

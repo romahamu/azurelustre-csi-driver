@@ -189,11 +189,10 @@ The repository stores one unpackaged chart source at
 
 `make verify` compares the static manifests with the chart, then runs the
 [Helm behavior tests](../test/helm) against the pinned Helm executable.
-These checks need neither Docker nor a cluster. To run a single test, disable
-Go's test cache because template changes are outside the Go package:
+These checks need neither Docker nor a cluster. To run a single test:
 
 ```sh
-go test -count=1 ./test/helm -run '^TestGenevaReleaseProfiles$'
+hack/verify-helm-behavior.sh -run '^TestGenevaReleaseProfiles$'
 ```
 
 Do not commit chart archives, an index, or versioned chart directories. The
@@ -209,20 +208,19 @@ selects the actual flavored images. Never derive either input from the other.
 
 #### Verify the Geneva collector runtime
 
-Linux CI separately requires the [Fluent Bit integration test](../hack/verify-geneva-sources.py).
-Run it locally from the repository root with either command:
+Linux CI separately requires the [Fluent Bit integration tests](../test/geneva_runtime).
+They need Docker, so `make verify` does not run them. Run all of them, or a
+single one, from the repository root:
 
 ```sh
 make test-geneva-runtime
-VERIFY_GENEVA_RUNTIME=1 make verify
+go test -count=1 ./test/geneva_runtime -run '^TestRestartAndRotation$'
 ```
 
-The first runs only the runtime test. The second adds it to normal verification;
-leaving the variable unset or setting it to `0` keeps `make verify` Docker-free.
 In addition to the verification tools above, use the Docker CLI with access to
 a running Linux daemon that can bind-mount local temporary directories. Allow
 access to MCR unless the chart's digest-pinned Fluent Bit image is cached.
-Missing prerequisites and failed checks fail the requested run.
+Missing prerequisites fail the tests.
 
 The containers use synthetic CRI logs, a loopback Forward receiver and no
 external network. They exercise source filtering, fragment handling, redaction,
