@@ -1,0 +1,7 @@
+---
+logging:
+  geneva:
+    environment: fixture
+    account: fixture
+    namespace: fixture
+    configVersion: "1.0"

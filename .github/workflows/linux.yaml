@@ -52,6 +52,9 @@ jobs:
           export PATH=$PATH:$HOME/.local/bin
           make verify
 
+      - name: Check Geneva log handling in the pinned Fluent Bit image
+        run: make test-geneva-runtime
+
       - name: Run build test
         run: |
           export PATH=$PATH:$HOME/.local/bin

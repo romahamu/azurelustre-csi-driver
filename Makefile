@@ -112,6 +112,10 @@ sanity-test-local:
 test-ubuntu-mirror-images:
 	bash test/ubuntu-mirror-image.sh $(addprefix $(IMAGE_TAG)-,$(filter jammy noble,$(FLAVORS)))
 
+.PHONY: test-geneva-runtime
+test-geneva-runtime:
+	"$$(hack/ensure-python.sh)" -I hack/verify-geneva-sources.py
+
 .PHONY: e2e-test
 e2e-test:
 	if [ ! -z "$(EXTERNAL_E2E_TEST_AZURELUSTRE)" ]; then \

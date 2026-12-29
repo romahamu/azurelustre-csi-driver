@@ -1,0 +1,43 @@
+---
+fullnameOverride: geneva-chart-test
+Azure:
+  Cluster:
+    Cloud: AZUREPUBLICCLOUD
+    Region: westus
+    ResourceId: /subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/test/providers/Microsoft.ContainerService/managedClusters/chart-test
+  Extension:
+    Name: geneva-test-extension
+    ResourceId: /subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/test/providers/Microsoft.ContainerService/managedClusters/chart-test/providers/Microsoft.KubernetesConfiguration/extensions/geneva-test-extension
+  Identity:
+    isEnabled: true
+    # The extension manager supplies an unnamed container with inline comments
+    # and no trailing newline. Helm splices it into the exporter pod.
+    MSIAdapterYaml: |-
+      - command:
+          - /addon-token-adapter
+        args:
+          - --secret-namespace=kube-system          # AKS-managed namespace
+          - --secret-name=extensions-aad-msi-token  # AKS-managed token
+          - --token-server-listening-port=8888
+          - --token-server-forwarding-port=8889
+          - --ignore-aud-trailing-slash=true
+        image: "example.invalid/addon-token-adapter:chart-test"
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 9999
+        resources:
+          limits:
+            cpu: 100m
+            memory: 100Mi
+          requests:
+            cpu: 20m
+            memory: 50Mi
+        securityContext:
+          capabilities:
+            drop:
+              - ALL
+            add:
+              - NET_ADMIN
+              - NET_RAW
