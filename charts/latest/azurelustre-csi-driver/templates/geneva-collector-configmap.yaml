@@ -35,9 +35,12 @@ data:
         storage.path          /tmp/flb-storage/
         storage.sync          normal
         storage.checksum      off
-        # Four ~2 MB chunks stay below Emitter_Mem_Buf_Limit, so a backlog
-        # pauses the tail input before the emitter would reject records.
-        storage.max_chunks_up 4
+        # Twenty ~2 MB chunks hold more than storage.total_limit_size, so an
+        # exporter outage fills that queue, which counts what it drops, before
+        # it pauses the tail input: a paused input misses the rest of a rotated
+        # log without counting it. They also stay below Emitter_Mem_Buf_Limit,
+        # above which the emitter rejects records.
+        storage.max_chunks_up 20
         storage.backlog.mem_limit 5M
         # Reach a recovered exporter within a minute (default cap: 2000 s).
         scheduler.cap         60
@@ -55,6 +58,10 @@ data:
         # still re-reads from the start when a reused inode's content differs.
         DB                    /tmp/azurelustre-tail.db
         Read_from_Head        On
+        # The kubelet renames a log before the runtime creates the new one, so
+        # only the next scan finds the new file. The kubelet can rotate a busy
+        # log every 10 s: the default scan, 60 s, would miss whole files.
+        Refresh_Interval      5
         Mem_Buf_Limit         10MB
         Buffer_Chunk_Size     32K
         Buffer_Max_Size       32K
@@ -149,7 +156,7 @@ data:
         Rule                  $ContainerName ^.+$ {{ $source }} false
         Emitter_Name          amlfs_k8scontainers
         Emitter_Storage.type  filesystem
-        Emitter_Mem_Buf_Limit 10M
+        Emitter_Mem_Buf_Limit 48M
 
     [FILTER]
         Name                  record_modifier

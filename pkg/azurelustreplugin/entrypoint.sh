@@ -208,13 +208,13 @@ function update_ca_trust() {
 # the OS-appropriate pkgVersion and pkgName used to build package specs.
 function validate_client_version() {
   if [[ -z "${LUSTRE_VERSION:-}" ]]; then
-    echo "LUSTRE_VERSION environment variable is not set"
+    echo "$(date -u) Error: LUSTRE_VERSION environment variable is not set"
     exit 1
   fi
   echo "requiredLustreVersion: ${LUSTRE_VERSION}"
 
   if [[ -z "${CLIENT_SHA_SUFFIX:-}" ]]; then
-    echo "CLIENT_SHA_SUFFIX environment variable is not set"
+    echo "$(date -u) Error: CLIENT_SHA_SUFFIX environment variable is not set"
     exit 1
   fi
   echo "requiredClientSha: ${CLIENT_SHA_SUFFIX}"
@@ -298,20 +298,20 @@ function setup_pmc_repo_azurelinux() {
   # shellcheck disable=SC2031 # intentional: read VERSION_ID in a subshell to avoid polluting the current scope
   hostVersionID=$(. /etc/host-os-release; echo "${VERSION_ID:-}")
   if [[ -z "${containerVersionID}" ]]; then
-    echo "Could not determine container OS VERSION_ID from /etc/os-release"
+    echo "$(date -u) Error: Could not determine container OS VERSION_ID from /etc/os-release"
     exit 1
   fi
   if [[ -z "${hostVersionID}" ]]; then
-    echo "Could not determine host OS VERSION_ID from /etc/host-os-release"
+    echo "$(date -u) Error: Could not determine host OS VERSION_ID from /etc/host-os-release"
     exit 1
   fi
   if [[ "${hostID}" != "azurelinux" && "${hostID}" != "mariner" ]]; then
-    echo "Incompatible host OS detected: ${hostID}, expected: azurelinux"
+    echo "$(date -u) Error: Incompatible host OS detected: ${hostID}, expected: azurelinux"
     exit 1
   fi
   # Compare major version (e.g., "3" from "3.0" or "3.0.20260517")
   if [[ "${hostVersionID%%.*}" != "${containerVersionID%%.*}" ]]; then
-    echo "Incompatible host OS version: ${hostVersionID}, expected major version: ${containerVersionID%%.*}"
+    echo "$(date -u) Error: Incompatible host OS version: ${hostVersionID}, expected major version: ${containerVersionID%%.*}"
     exit 1
   fi
 
@@ -332,7 +332,7 @@ function setup_pmc_repo_ubuntu() {
   # shellcheck disable=SC1091,SC2154 # /etc/os-release sets VERSION_CODENAME
   osReleaseCodeName=$(. /etc/os-release; echo "${VERSION_CODENAME}")
   if [[ -z "${osReleaseCodeName}" ]]; then
-    echo "Could not determine OS release codename"
+    echo "$(date -u) Error: Could not determine OS release codename"
     exit 1
   fi
 
@@ -341,9 +341,9 @@ function setup_pmc_repo_ubuntu() {
     # shellcheck disable=SC2031 # intentional: read VERSION_CODENAME in a subshell to avoid polluting the current scope
     hostCodeName=$(. /etc/host-os-release; echo "${VERSION_CODENAME}")
     if [[ "${hostCodeName}" == "focal" && "${osReleaseCodeName}" == "jammy" ]]; then
-      echo "Allowing jammy container on focal host, this usage is deprecated and will be removed in future"
+      echo "$(date -u) WARNING: Allowing jammy container on focal host, this usage is deprecated and will be removed in future"
     else
-      echo "Incompatible host OS detected: ${hostCodeName}, expected: ${osReleaseCodeName}"
+      echo "$(date -u) Error: Incompatible host OS detected: ${hostCodeName}, expected: ${osReleaseCodeName}"
       exit 1
     fi
   fi
@@ -563,7 +563,7 @@ function run_loader() {
     # immediately, runs the trap, and exits in well under a second.
     sleep "${RECONCILE_INTERVAL_SECONDS}" &
     wait $! || true
-    reconcile_lnet || echo "$(date -u) LNet reconciliation did not complete this cycle; will retry in ${RECONCILE_INTERVAL_SECONDS}s."
+    reconcile_lnet || echo "$(date -u) WARNING: LNet reconciliation did not complete this cycle; will retry in ${RECONCILE_INTERVAL_SECONDS}s."
   done
   # Not reached.
 }

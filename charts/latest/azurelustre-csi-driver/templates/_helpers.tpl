@@ -118,13 +118,15 @@ true
 {{- end -}}
 
 {{/*
-Check the adapter as spliced in geneva-mds-deployment.yaml. AKS owns the
-container contents; only check the shape of the fields it injects.
+Check the adapter as spliced in geneva-mds-deployment.yaml, where text such as
+a leading "---" is not valid. AKS owns the container contents; only check the
+shape of the fields it injects.
 */}}
 {{- define "azurelustre.genevaAdapterValid" -}}
 {{- if kindIs "string" . -}}
-{{- $containers := fromYamlArray (printf "%s\n  name: addon-token-adapter" .) -}}
-{{- if and (eq (len $containers) 1) (kindIs "map" (first $containers)) -}}
+{{- $spec := fromYaml (printf "initContainers:%s\n          name: addon-token-adapter" (nindent 8 .)) -}}
+{{- $containers := default (list) (index $spec "initContainers") -}}
+{{- if and (kindIs "slice" $containers) (eq (len $containers) 1) (kindIs "map" (first $containers)) -}}
 {{- $container := first $containers -}}
 {{- $image := index $container "image" -}}
 {{- $valid := and (eq (toString (index $container "name")) "addon-token-adapter") (kindIs "string" $image) (regexMatch `^\S+$` $image) (not (hasKey $container "restartPolicy")) -}}
@@ -144,6 +146,23 @@ container contents; only check the shape of the fields it injects.
 {{- end -}}
 {{- if $valid -}}true{{- end -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+MDSD shares the pod network with the adapter. Reserve its default ports even
+when AKS omits the flags, and check any injected alternatives.
+*/}}
+{{- define "azurelustre.genevaPortConflict" -}}
+{{- $port := toString .Values.logging.geneva.fluentForwardPort -}}
+{{- $adapter := first (fromYamlArray .Values.Azure.Identity.MSIAdapterYaml) -}}
+{{- $args := concat (default (list) $adapter.command) (default (list) $adapter.args) | join " " -}}
+{{- $tokenPortFlag := printf `(^| )--?token-server-(listening|forwarding)-port[= ]%s( |$)` $port -}}
+{{- $health := (default (dict) $adapter.livenessProbe).httpGet -}}
+{{- if or (has $port (list "8888" "8889" "9999"))
+          (regexMatch $tokenPortFlag $args)
+          (and (kindIs "map" $health) (eq (toString $health.port) $port)) -}}
+true
 {{- end -}}
 {{- end -}}
 
@@ -208,15 +227,18 @@ logging.geneva.* values that are invalid or conflict.
 {{- $issues = append $issues "Azure.Identity.MSIAdapterYaml is missing" -}}
 {{- else if not (include "azurelustre.genevaAdapterValid" $adapter) -}}
 {{- $issues = append $issues "Azure.Identity.MSIAdapterYaml is invalid" -}}
+{{- else if eq (toString (index $geneva "fluentForwardPort")) "8130" -}}
+{{- /* The installer did not choose the port in values.yaml, so AKS must not fail the release over it. */ -}}
+{{- if include "azurelustre.genevaPortConflict" . -}}
+{{- $issues = append $issues "Azure.Identity.MSIAdapterYaml uses the default logging.geneva.fluentForwardPort" -}}
+{{- end -}}
 {{- end -}}
 {{- join "; " $issues -}}
 {{- end -}}
 
 {{- define "azurelustre.genevaEnabled" -}}
-{{- if include "azurelustre.genevaRequested" . -}}
-{{- if not (include "azurelustre.genevaMetadataIssues" .) -}}
+{{- if and (include "azurelustre.genevaRequested" .) (not (include "azurelustre.genevaMetadataIssues" .)) -}}
 true
-{{- end -}}
 {{- end -}}
 {{- end -}}
 

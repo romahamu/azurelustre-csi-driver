@@ -226,8 +226,10 @@ IdentityTenantId: ""
 # Azure Extension Manager values used by the public managed-AKS extension
 # installation. The platform injects these values. Local Helm tests can supply
 # the same metadata, but must also establish real identity/token prerequisites.
-# Missing or invalid values turn off only requested telemetry and are named in
-# the <fullname>-telemetry-status ConfigMap.
+# Telemetry is requested only when Cloud is AzurePublicCloud. For any other or
+# an empty Cloud, it stays off without a status ConfigMap. If it is requested,
+# other missing or invalid values turn off only telemetry and are named in the
+# <fullname>-telemetry-status ConfigMap.
 Azure:
   Cluster:
     Cloud: ""
