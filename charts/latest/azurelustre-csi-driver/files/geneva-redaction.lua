@@ -165,8 +165,7 @@ local function enclosing_ends(text)
 end
 
 -- Whitespace alone cannot delimit an opaque value (e.g. Go's %v of a
--- mount-option list), not even before "key=" or a flag. Only a value with its
--- own quotes or brackets can precede another klog field: key="value".
+-- mount-option list), not even before a flag, "key=" or key="value".
 local function certain_end(text, last, ends, bare)
     local i = last + 1
     if text:find("^%s*$", i) then return true end
@@ -175,15 +174,13 @@ local function certain_end(text, last, ends, bare)
             or text:find("^%s*[%a_][%w_.%-]*%s*[=:]", i + 1)
     end
     if closers[text:sub(i, i)] then return ends(i) end
-    if bare then
-        return text:find("^[\"']", i) and (i == #text or text:find("^[%s,;&)%]}]", i + 1)) and ends(i)
-    end
-    return text:find("^%s+[%a_][%w_.%-]*=\\*\"", i)
+    return bare and text:find("^[\"']", i) and (i == #text or text:find("^[%s,;&)%]}]", i + 1)) and ends(i)
 end
 
 -- Parsers run only after recognizing an assignment. No span means that the
--- value may extend to the end of the message.
-local function value_span(text, v, ends)
+-- value may extend to the end of the message. Text can follow a placeholder in
+-- "token: none left", but in "password=true abc" it can be part of the value.
+local function value_span(text, v, ends, prose)
     local level = backslashes(text, v)
     local c = text:sub(v + level, v + level)
     if c == '"' or (c == "'" and level == 0) then
@@ -196,13 +193,13 @@ local function value_span(text, v, ends)
     local open = text:match("^&?{", v) or text:match("^map%[", v) or text:match("^%[", v)
     if open then
         local e = container_end(text, v + #open - 1)
-        if e and (certain_end(text, e, ends) or placeholder(text:sub(v, e))) then return v, e end
+        if e and (certain_end(text, e, ends) or (prose and placeholder(text:sub(v, e)))) then return v, e end
         return
     end
     local s, e = text:find("^[^%s'\"<>\\]+", v)
     if not s then
-        local sentinel = text:match("^<%a+>", v)
-        if sentinel and placeholder(sentinel) then return v, v + #sentinel - 1 end
+        s, e = text:find("^<%a+>", v)
+        if s and placeholder(text:sub(s, e)) and (prose or certain_end(text, e, ends, true)) then return s, e end
         return
     end
     -- Only another key ends an unquoted value: "a=1,2;b=3", "sig=a&se=b".
@@ -220,8 +217,8 @@ local function value_span(text, v, ends)
         local _, credential = text:find("^[ \t]+[^%s'\"\\]+", e + 1)
         e = credential or e
     end
-    -- A placeholder such as "true" is not a secret, so prose may follow it.
-    if certain_end(text, e, ends, true) or (placeholder(text:sub(s, e)) and text:find("^%s", e + 1)) then return s, e end
+    if certain_end(text, e, ends, true)
+        or (prose and placeholder(text:sub(s, e)) and text:find("^%s", e + 1)) then return s, e end
 end
 
 -- The value of a header runs to the end of the line or of its quoted argument:
@@ -288,7 +285,8 @@ local function file_error(text, i)
     end
 end
 
--- Return a value position and parser, or neither for prose and comparisons.
+-- Return a value position, its parser and whether prose can follow the value,
+-- or nothing for prose and comparisons.
 local function assignment(text, s, e, key)
     -- A source position in a klog header or a stack trace: "token_source.go:188".
     if text:find("^%.go:%d+%f[%W]", e - 2) or file_error(text, e + 1) then return end
@@ -314,7 +312,7 @@ local function assignment(text, s, e, key)
         local flag = text:sub(s - 2, s - 1) == "--"
             or (text:sub(s - 1, s - 1) == "-" and (s == 2 or text:find("^[%s\"']", s - 2) ~= nil))
         if quoted or w1 < j or not flag or sep == "" or sep == "-" then return end
-        return w1 + 1, value_span
+        return w1 + 1, value_span, true
     end
     local _, w2 = text:find("^[ \t]*", w1 + 2)
     -- An escaped line break after the colon separates prose the same way a space does.
@@ -322,7 +320,7 @@ local function assignment(text, s, e, key)
         if not label(text, s, e, key) then return end
         if headers[key] then return w2 + 1, header_span end
     end
-    return w2 + 1, value_span
+    return w2 + 1, value_span, sep == ":"
 end
 
 local function redact_pairs(text)
@@ -341,10 +339,10 @@ local function redact_pairs(text)
             if u then s = u + 1 elseif text:find("^[nrt]", s) then s = s + 1 end
         end
         local key = s <= e and secret_key(text:sub(s, e))
-        local start, parse
-        if key then start, parse = assignment(text, s, e, key) end
+        local start, parse, prose
+        if key then start, parse, prose = assignment(text, s, e, key) end
         if start then
-            local vs, ve = parse(text, start, ends)
+            local vs, ve = parse(text, start, ends, prose)
             if not vs then vs, ve = start, #text end
             i = ve + 1
             if not placeholder(text:sub(vs, ve)) then
